@@ -51,8 +51,12 @@ class CapabilityMiddleware:
         """The SDK ServerMiddleware hook: (ctx, call_next) -> HandlerResult.
 
         tools/call is checked before call_next runs, so a forbidden call never
-        reaches the tool body. tools/list is filtered after call_next returns,
-        by mutating the result's .tools list in place.
+        reaches the tool body. tools/list is filtered after call_next returns.
+        By the time call_next(ctx) returns, the SDK has already serialized the
+        result to its wire form -- a plain dict shaped like
+        {"tools": [{"name": ..., ...}, ...]} -- not a ListToolsResult model,
+        so filtering mutates that dict's "tools" list of dicts, keyed by
+        "name", in place.
         """
         caller = await resolve_current_caller(self._identity)
 
@@ -64,7 +68,8 @@ class CapabilityMiddleware:
         result = await call_next(ctx)
 
         if ctx.method == "tools/list" and result is not None:
-            visible = set(self.filter_tool_names([t.name for t in result.tools], caller))
-            result.tools = [t for t in result.tools if t.name in visible]
+            tools = result["tools"]
+            visible = set(self.filter_tool_names([t["name"] for t in tools], caller))
+            result["tools"] = [t for t in tools if t["name"] in visible]
 
         return result
