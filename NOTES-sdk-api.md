@@ -109,6 +109,113 @@ directly instead of `server.run(transport="streamable-http", mode="stateless")`.
 `stdio` still goes through `server.run(transport="stdio")`, which is correct
 as originally planned since `run_stdio()` is meant to block.
 
+## `MCPServer.list_tools()` / `.call_tool()` bypass `server.middleware` entirely
+
+**Verified by reading source (`mcp/server/mcpserver/server.py`).** These two
+convenience methods call `self._tool_manager.list_tools()` /
+`self._tool_manager.call_tool(...)` directly — they never go through
+`ServerRunner._compose_server_middleware`. A test that drives gating by
+calling them directly on a bare `MCPServer` would pass even if
+`CapabilityMiddleware` were never registered at all. Do not use them for an
+end-to-end gating test; see below for what does exercise the middleware
+chain.
+
+## The real in-process test client: `mcp.client.Client`
+
+`mcp.client.Client(server, mode="legacy")` (also exported as
+`mcp.client.client.Client`) is the SDK's own in-process test client, backed
+by `mcp.client._memory.InMemoryTransport`. `InMemoryTransport` calls
+`actual_server.run(read_stream, write_stream, ...)` on the server's
+`_lowlevel_server` — the exact same `serve_dual_era_loop` /
+`ServerRunner._compose_server_middleware` path that `run_stdio()` drives for
+real stdio (`Server.run()` is a thin wrapper over `serve_dual_era_loop`
+either way — verified by reading `mcp/server/lowlevel/server.py`). So
+`Client(server, mode="legacy")` is a faithful stand-in for a real stdio
+session and does exercise `server.middleware`, unlike `list_tools()` /
+`call_tool()` above. `mode="auto"` (the `Client` default) instead drives an
+in-process `DirectDispatcher` with no JSON-RPC framing and no initialize
+handshake — also runs through the same middleware composition
+(`modern_on_request` calls the identical `_compose_server_middleware`), but
+is not what stdio actually does, so `test_end_to_end.py` pins `mode="legacy"`
+for the stdio-shaped tests.
+
+`Client.list_tools()` returns a `ListToolsResult` (`.tools: list[Tool]`);
+`Client.call_tool()` returns a `CallToolResult`. Note `Client.call_tool()`
+internally calls `self.session.validate_tool_result`, which itself calls
+`list_tools()` again client-side to check the output schema — so a broken
+`tools/list` handler also breaks `call_tool()` through this client, even for
+a tool the caller is allowed to call.
+
+## `ServerMiddleware`'s `call_next(ctx)` returns an already-serialized `dict`, not a result model — CONTRADICTS the `## ServerMiddleware` note above
+
+**Verified by reading `mcp/server/runner.py` `_on_request`, and by live
+reproduction (Task 9).** The innermost handler (`_inner`, the very bottom of
+the `call_next` chain every middleware ultimately reaches) does:
+
+```python
+result = await entry.handler(ctx, typed_params)
+...
+return self._serialize(method, version, result)
+```
+
+`_serialize` dumps the result to its wire dict form (e.g.
+`{"tools": [...]}`) *before* returning up through the middleware chain. This
+directly contradicts the earlier note in this file ("the result of
+`call_next(ctx)` is a `ListToolsResult`-shaped object with `.tools`") — that
+note was apparently never checked against a real dispatch, only assumed.
+By the time any `ServerMiddleware.__call__`'s own `call_next(ctx)` call
+returns for `tools/list`, the value is a plain `dict`: `.tools` raises
+`AttributeError`. This is true on **every** transport and dispatch mode
+tested (stdio-shaped legacy `Client`, stdio-shaped `mode="auto"` `Client`,
+and real HTTP through `asgi_app`) — `_compose_server_middleware` is shared
+by all of them, so there is no dispatch path where the model-object
+assumption holds.
+
+Consequence for `mcp_gate/middleware.py`'s `CapabilityMiddleware.__call__`:
+`result.tools` / `result.tools = [...]` (lines ~67-68) crashes on every
+`tools/list` call once `CapabilityMiddleware` is registered — which
+`Gate.build_server()` always does. See task-9-report.md for the full
+reproduction; this is a real defect in Task 8, not a wrong assumption in
+Task 9's test, and it was left unfixed pending a controller decision.
+
+## `httpx.ASGITransport` sends no lifespan events
+
+**Verified:** `httpx.ASGITransport.__init__` has no `lifespan` parameter (in
+this installed httpx version). `streamable_http_app()`'s Starlette app wires
+`lifespan=lambda app: session_manager.run()`, and
+`StreamableHTTPSessionManager._handle_request` asserts its task group is
+initialized — i.e. requires that lifespan to have run — or it raises
+`RuntimeError: Task group is not initialized. Make sure to use run().` A
+streamable-HTTP test through `httpx.AsyncClient(transport=ASGITransport(...))`
+must drive the ASGI lifespan protocol by hand first (send
+`lifespan.startup`, wait for `lifespan.startup.complete`, and symmetrically
+on teardown) or every request 500s. `test_end_to_end.py`'s
+`_run_asgi_lifespan` helper does this; no `asgi-lifespan` dependency needed.
+
+## `streamable_http_app()`'s default `host="127.0.0.1"` DNS-rebinding guard rejects `base_url="http://test"`
+
+**Verified:** `MCPServer.streamable_http_app()` auto-enables
+`TransportSecuritySettings(allowed_hosts=["127.0.0.1:*", "localhost:*",
+"[::1]:*"], ...)` whenever `host` is left at its default
+`"127.0.0.1"`/`"localhost"`/`"::1"`. A request with `Host: test` (what
+`httpx.AsyncClient(base_url="http://test")` sends) gets `421 Misdirected
+Request: Invalid Host header`. Use a `base_url` whose host is one of the
+allowed values with an explicit port, e.g. `http://127.0.0.1:8000` (a bare
+`http://127.0.0.1` / `http://localhost` without a port was also rejected in
+testing — the allowed-hosts glob apparently expects the `:*` port segment to
+actually be present).
+
+## Streamable-HTTP POST responses are SSE-framed, not bare JSON, even for one JSON-RPC call
+
+**Verified:** with `streamable_http_app()`'s default `json_response=False`
+(which `asgi_app()` does not override), a `POST /mcp` response body is a
+one-shot SSE stream — `event: message\ndata: {...}\n\n` — regardless of the
+request's `Accept` header contents. `resp.json()` fails on this body; the
+JSON-RPC envelope must be pulled out of the `data:` line by hand. Passing
+`json_response=True` to `streamable_http_app()` would presumably avoid this. but
+`asgi_app()` (Task 10) does not currently expose that option, and this task
+did not change Task 10's code to add it — see task-9-report.md.
+
 ## AccessToken (reference only — not used until phase 5)
 
 Pydantic model, fields: `token: str`, `client_id: str`, `scopes: list[str]`,
