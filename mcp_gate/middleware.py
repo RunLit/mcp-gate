@@ -9,22 +9,33 @@ correctly for stdio and HTTP with no transport check here.
 
 from __future__ import annotations
 
+from mcp.shared.exceptions import MCPError
+from mcp_types import METHOD_NOT_FOUND
+
 from mcp_gate.asgi_auth import resolve_current_caller
 from mcp_gate.caller import Caller, caller_may_use
 from mcp_gate.gate import Gate
 
 
-class ToolNotVisible(Exception):
+class ToolNotVisible(MCPError):
     """Raised for a tool the caller may not use, or that does not exist.
 
     Deliberately one exception for both cases: distinguishing them would let a
     caller enumerate tools above their tier by reading error messages.
+
+    Subclasses the SDK's `MCPError` (rather than a bare `Exception`) so the
+    dispatcher's handler_exception_to_error_data() picks up its `.error`
+    (code=METHOD_NOT_FOUND, i.e. -32601, a real JSON-RPC error code) instead
+    of falling through to the dispatcher's generic code=0 catch-all. Both
+    raise sites (forbidden tool, nonexistent tool) construct this with no
+    arguments, so both still produce a byte-identical code AND message --
+    the anti-enumeration property this class exists for is unaffected.
     """
 
     MESSAGE = "Unknown tool"
 
     def __init__(self) -> None:
-        super().__init__(self.MESSAGE)
+        super().__init__(code=METHOD_NOT_FOUND, message=self.MESSAGE)
 
 
 class CapabilityMiddleware:

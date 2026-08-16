@@ -62,3 +62,18 @@ def test_hidden_and_nonexistent_tools_are_indistinguishable():
     with pytest.raises(ToolNotVisible) as missing:
         mw.assert_callable("no_such_tool", ANONYMOUS)
     assert str(hidden.value) == str(missing.value)
+
+
+def test_tool_not_visible_carries_a_real_jsonrpc_error_code():
+    """ToolNotVisible must map to a real JSON-RPC error code (METHOD_NOT_FOUND,
+    -32601) rather than the dispatcher's generic code=0 catch-all -- and both
+    raise sites must still produce a byte-identical code and message, or this
+    fix would have broken the anti-enumeration property it must not touch."""
+    mw = CapabilityMiddleware(_gate())
+    with pytest.raises(ToolNotVisible) as hidden:
+        mw.assert_callable("get_status", ANONYMOUS)
+    with pytest.raises(ToolNotVisible) as missing:
+        mw.assert_callable("no_such_tool", ANONYMOUS)
+    assert hidden.value.code == -32601
+    assert hidden.value.code == missing.value.code
+    assert hidden.value.message == missing.value.message
