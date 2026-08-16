@@ -32,6 +32,7 @@ import anyio
 import httpx
 import pytest
 from mcp.client import Client
+from mcp.shared.exceptions import MCPError
 
 from mcp_gate.entrypoints import asgi_app
 from mcp_gate.gate import Gate
@@ -58,6 +59,11 @@ def _kit() -> Toolkit:
     def get_status() -> str:
         """Printer status."""
         return "idle"
+
+    @kit.tool(requires=None)
+    def echo(message: str) -> str:
+        """Echoes back its argument."""
+        return message
 
     return kit
 
@@ -112,7 +118,7 @@ async def test_stdio_shaped_session_with_open_identity_sees_gated_tool():
     async with Client(server, mode="legacy") as client:
         result = await client.list_tools()
         names = {t.name for t in result.tools}
-        assert names == {"greeting", "get_status"}
+        assert names == {"greeting", "get_status", "echo"}
 
         result = await client.call_tool("get_status", {})
         assert "idle" in str(result)
@@ -125,7 +131,40 @@ async def test_stdio_shaped_session_anonymous_sees_only_public_tool():
     async with Client(server, mode="legacy") as client:
         result = await client.list_tools()
         names = {t.name for t in result.tools}
-        assert names == {"greeting"}
+        assert names == {"greeting", "echo"}
+
+
+async def test_stdio_shaped_calling_forbidden_tool_matches_calling_nonexistent_tool():
+    """Drives the anti-enumeration property through real `tools/call`
+    dispatch (not `CapabilityMiddleware.assert_callable()` directly, and not
+    `MCPServer.call_tool()` -- see NOTES-sdk-api.md on why that bypasses
+    `server.middleware` entirely). `CapabilityMiddleware.__call__`'s
+    `tools/call` branch reads `(ctx.params or {}).get("name")`, an SDK-shape
+    assumption; this is the test that would catch a regression there."""
+    gate = Gate("test", [_kit()], StaticTokenIdentity({}))
+    server = gate.build_server()
+
+    async with Client(server, mode="legacy") as client:
+        with pytest.raises(MCPError) as forbidden:
+            await client.call_tool("get_status", {})
+        with pytest.raises(MCPError) as missing:
+            await client.call_tool("no_such_tool", {})
+
+        assert forbidden.value.code == missing.value.code
+        assert forbidden.value.message == missing.value.message
+
+
+async def test_stdio_shaped_parameterized_tool_call_returns_correct_result():
+    """A tool with a non-trivial signature, called with a real argument
+    through real dispatch -- exercises sync_to_async wrapping a function
+    that takes a parameter (Gate.build_server() only ever tested zero-arg
+    tools before this)."""
+    gate = Gate("test", [_kit()], StaticTokenIdentity({}))
+    server = gate.build_server()
+
+    async with Client(server, mode="legacy") as client:
+        result = await client.call_tool("echo", {"message": "round-trip-me"})
+        assert "round-trip-me" in str(result)
 
 
 async def test_http_request_with_valid_bearer_sees_gated_tool():
@@ -148,7 +187,7 @@ async def test_http_request_with_valid_bearer_sees_gated_tool():
             assert resp.status_code == 200
             body = _parse_jsonrpc_response(resp.text)
             names = {t["name"] for t in body["result"]["tools"]}
-            assert names == {"greeting", "get_status"}
+            assert names == {"greeting", "get_status", "echo"}
 
 
 async def test_http_request_with_no_bearer_sees_only_public_tool():
@@ -168,7 +207,7 @@ async def test_http_request_with_no_bearer_sees_only_public_tool():
             assert resp.status_code == 200
             body = _parse_jsonrpc_response(resp.text)
             names = {t["name"] for t in body["result"]["tools"]}
-            assert names == {"greeting"}
+            assert names == {"greeting", "echo"}
 
 
 def _parse_jsonrpc_response(text: str) -> dict:
