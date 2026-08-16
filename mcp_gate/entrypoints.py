@@ -12,14 +12,31 @@ expose stdio itself over a network.
 
 from __future__ import annotations
 
+from typing import Any
+
 from mcp_gate.asgi_auth import BearerAuthASGIMiddleware
 from mcp_gate.gate import Gate
 
 
-def asgi_app(gate: Gate):
+def asgi_app(gate: Gate, **streamable_http_kwargs: Any):
     """Return a stateless streamable-HTTP ASGI app for `gate`, with bearer-token
-    caller resolution wrapped around it."""
-    app = gate.build_server().streamable_http_app(stateless_http=True)
+    caller resolution wrapped around it.
+
+    `**streamable_http_kwargs` passes straight through to
+    `MCPServer.streamable_http_app()` (e.g. `host`, `transport_security`,
+    `json_response`, `streamable_http_path`, `max_request_body_size`). This
+    matters in particular for `host` / `transport_security`:
+    `streamable_http_app()` auto-enables a DNS-rebinding guard
+    (`TransportSecuritySettings(allowed_hosts=["127.0.0.1:*", "localhost:*",
+    "[::1]:*"])`) whenever `host` is left at its default, so a production
+    deployment behind nginx (or similar) fronting a real domain would get a
+    421 Misdirected Request on every request unless the caller passes e.g.
+    `transport_security=TransportSecuritySettings(allowed_hosts=[...])` or
+    an explicit `host` here. See NOTES-sdk-api.md.
+    """
+    app = gate.build_server().streamable_http_app(
+        stateless_http=True, **streamable_http_kwargs
+    )
     return BearerAuthASGIMiddleware(app, gate.identity)
 
 

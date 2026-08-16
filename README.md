@@ -144,6 +144,25 @@ sees only `greeting`; calling `printer_status` anyway raises the same
 gating never leaks which restricted tools exist to a caller who can't use
 them.
 
+`asgi_app(gate, **streamable_http_kwargs)` passes any extra keyword
+arguments straight through to the SDK's `streamable_http_app()` (`host`,
+`transport_security`, `json_response`, `streamable_http_path`,
+`max_request_body_size`). This matters once you're behind nginx (or
+similar) fronting a real domain: `streamable_http_app()` auto-enables a
+DNS-rebinding guard that only allows `Host` headers matching
+`127.0.0.1`/`localhost`/`::1`, so a request for your production domain gets
+a `421 Misdirected Request` unless you pass a `transport_security` (or
+`host`) that allows it, e.g.:
+
+```python
+from mcp.server.transport_security import TransportSecuritySettings
+
+app = asgi_app(
+    gate,
+    transport_security=TransportSecuritySettings(allowed_hosts=["mcp.example.com"]),
+)
+```
+
 ## Warning: never use `OpenIdentity` over HTTP
 
 `OpenIdentity` grants its fixed capability set to *every* caller and never
