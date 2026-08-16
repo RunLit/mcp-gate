@@ -34,6 +34,20 @@ async def test_empty_token_resolves_to_anonymous():
     assert await identity.resolve("") == ANONYMOUS
 
 
+async def test_non_ascii_token_resolves_to_anonymous_without_raising():
+    """hmac.compare_digest raises TypeError comparing non-ASCII str values.
+
+    _extract_bearer_token decodes the raw Authorization header as latin-1
+    (not ASCII), so a header byte above 0x7F reaches resolve() as a
+    non-ASCII str -- e.g. b"\\xff" decodes to "\\xff". StaticTokenIdentity
+    must swallow this internally (compare as bytes) rather than let
+    resolve() raise, per Identity's documented "never raises" contract.
+    """
+    identity = StaticTokenIdentity({"secret-abc": ("rnl", ["read_solar"])})
+    non_ascii_token = b"\xff\xfe".decode("latin-1")
+    assert await identity.resolve(non_ascii_token) == ANONYMOUS
+
+
 async def test_open_identity_grants_its_fixed_capabilities():
     identity = OpenIdentity(["read_printer"], subject="local")
     caller = await identity.resolve(None)

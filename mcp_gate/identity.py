@@ -43,11 +43,30 @@ class StaticTokenIdentity:
     async def resolve(self, token: str | None) -> Caller:
         if not token:
             return ANONYMOUS
+        # hmac.compare_digest raises TypeError when comparing `str` values
+        # that contain non-ASCII characters. `_extract_bearer_token` decodes
+        # the raw Authorization header as latin-1 (not ASCII), so any header
+        # byte above 0x7F reaches us here as a non-ASCII str -- a two-byte
+        # crafted header would otherwise crash resolve() and, in turn, the
+        # ASGI middleware. Compare as bytes instead: latin-1 round-trips
+        # every byte value 0-255, matching how the header was decoded, so
+        # this can never itself raise on the values we expect to see.
+        try:
+            token_bytes = token.encode("latin-1")
+        except UnicodeEncodeError:
+            return ANONYMOUS
         # Compare against every known token so runtime does not depend on
         # which token was supplied, and never short-circuit on first match.
         matched = ANONYMOUS
         for known, caller in self._tokens.items():
-            if hmac.compare_digest(token, known):
+            try:
+                known_bytes = known.encode("latin-1")
+            except UnicodeEncodeError:
+                # A host configured a non-latin-1 token table entry -- it can
+                # never match a header-derived token anyway, so skip it
+                # rather than raising out of resolve().
+                continue
+            if hmac.compare_digest(token_bytes, known_bytes):
                 matched = caller
         return matched
 

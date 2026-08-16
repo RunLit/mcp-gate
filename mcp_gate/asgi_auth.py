@@ -14,13 +14,24 @@ transport branching anywhere in this module or in CapabilityMiddleware.
 from __future__ import annotations
 
 import contextvars
+import logging
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from mcp_gate.caller import Caller
+from mcp_gate.caller import ANONYMOUS, Caller
 from mcp_gate.identity import Identity
 
-_caller_var: contextvars.ContextVar[Caller | None] = contextvars.ContextVar(
+logger = logging.getLogger(__name__)
+
+# Stores (the Identity that resolved this request, its Caller) rather than a
+# bare Caller. A Gate can only trust a contextvar entry that its own
+# Identity produced -- storing just the Caller would let one Gate's
+# CapabilityMiddleware honor a Caller resolved by a *different* Gate's
+# Identity, if a Gate's ASGI app were ever mounted inside another Gate's
+# BearerAuthASGIMiddleware. Not reachable in phase 1 (exactly one Gate is
+# mounted per app), but capability strings are global, so this guards
+# against a real privilege-transfer shape rather than a hypothetical one.
+_caller_var: contextvars.ContextVar[tuple[Identity, Caller] | None] = contextvars.ContextVar(
     "mcp_gate_caller", default=None
 )
 
@@ -28,10 +39,14 @@ _caller_var: contextvars.ContextVar[Caller | None] = contextvars.ContextVar(
 async def resolve_current_caller(identity: Identity) -> Caller:
     """The Caller for the in-flight request, or the no-token resolution if
     no ASGI middleware ran for this request (stdio, or an in-process test
-    session with no ASGI layer at all)."""
-    caller = _caller_var.get()
-    if caller is not None:
-        return caller
+    session with no ASGI layer at all), or if the contextvar was set by a
+    *different* Identity than the one asking (see `_caller_var`'s docstring
+    comment above)."""
+    entry = _caller_var.get()
+    if entry is not None:
+        set_by, caller = entry
+        if set_by is identity:
+            return caller
     return await identity.resolve(None)
 
 
@@ -57,8 +72,18 @@ class BearerAuthASGIMiddleware:
             await self._app(scope, receive, send)
             return
         token = _extract_bearer_token(scope.get("headers", []))
-        caller = await self._identity.resolve(token)
-        reset = _caller_var.set(caller)
+        try:
+            caller = await self._identity.resolve(token)
+        except Exception:
+            # Identity.resolve() is documented to "never raise for a bad
+            # token", but a host-supplied Identity (e.g. RAE's future
+            # DB-backed one, if Postgres is unreachable) could still misbehave.
+            # Fail closed to ANONYMOUS rather than let a pre-auth exception
+            # escape this middleware as a bare 500 -- this sits outside
+            # Starlette's own exception handling, so nothing else catches it.
+            logger.exception("Identity.resolve() raised; treating caller as anonymous")
+            caller = ANONYMOUS
+        reset = _caller_var.set((self._identity, caller))
         try:
             await self._app(scope, receive, send)
         finally:
