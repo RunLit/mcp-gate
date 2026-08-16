@@ -1,3 +1,5 @@
+import pytest
+
 from mcp_gate.caller import ANONYMOUS, Caller, caller_may_use, visible_tools
 from mcp_gate.toolkit import ToolSpec
 
@@ -51,3 +53,14 @@ def test_anonymous_constant_holds_no_capabilities():
 def test_visible_tools_preserves_input_order():
     caller = Caller(subject="x", capabilities=frozenset({"control_devices", "read_solar"}), is_anonymous=False)
     assert [s.name for s in visible_tools(ALL, caller)] == ["ping", "read_solar", "reboot"]
+
+
+def test_anonymous_caller_with_capabilities_is_rejected():
+    """An anonymous caller holding capabilities is self-contradictory --
+    ANONYMOUS is meant to mean zero access."""
+    with pytest.raises(ValueError):
+        Caller(subject="x", capabilities=frozenset({"read_solar"}), is_anonymous=True)
+
+
+def test_anonymous_caller_with_no_capabilities_is_fine():
+    Caller(subject=None, capabilities=frozenset(), is_anonymous=True)

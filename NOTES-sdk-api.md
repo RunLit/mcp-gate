@@ -70,9 +70,16 @@ class ServerMiddleware(Protocol[_MwLifespanT]):
   `CapabilityMiddleware` needs no transport branching itself; the caller
   resolution it reads (see below) already differs correctly per transport.
 
-`HandlerResult = BaseModel | dict[str, Any] | None`. For `tools/list`, the
-result of `call_next(ctx)` is a `ListToolsResult`-shaped object with `.tools`;
-filter that list before returning it.
+`HandlerResult = BaseModel | dict[str, Any] | None`.
+
+**Superseded — see the "CONTRADICTS" section below.** This paragraph
+originally claimed that for `tools/list`, the result of `call_next(ctx)` is
+a `ListToolsResult`-shaped object with `.tools`, to be filtered before
+returning it. That was never checked against a real dispatch and is wrong:
+by the time `call_next(ctx)` returns, the SDK has already serialized the
+result to its wire `dict` form. Kept here (rather than deleted) as a record
+of the wrong assumption that caused the Task 8 defect — do not act on it;
+follow the corrected section below instead.
 
 ## Caller resolution across transports (the actual mechanism mcp-gate uses)
 

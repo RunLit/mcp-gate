@@ -22,6 +22,13 @@ class Caller:
     capabilities: frozenset[str] = field(default_factory=frozenset)
     is_anonymous: bool = False
 
+    def __post_init__(self) -> None:
+        if self.is_anonymous and self.capabilities:
+            raise ValueError(
+                "Caller(is_anonymous=True) must not carry capabilities -- "
+                "an anonymous caller holds zero capabilities by construction."
+            )
+
 
 #: The caller used when no credential was presented, or the credential failed.
 ANONYMOUS = Caller(subject=None, capabilities=frozenset(), is_anonymous=True)
