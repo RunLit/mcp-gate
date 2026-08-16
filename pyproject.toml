@@ -3,7 +3,7 @@ name = "mcp-gate"
 version = "0.1.0"
 description = "Capability-gated, multi-toolkit serving on top of the MCP SDK"
 requires-python = ">=3.12"
-dependencies = ["mcp>=2.0.0", "asgiref>=3.8"]
+dependencies = ["mcp>=2.0.0", "asgiref>=3.8", "starlette>=0.37"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "anyio>=4"]
