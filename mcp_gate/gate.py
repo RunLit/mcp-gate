@@ -59,10 +59,17 @@ class Gate:
         rather than stalling the event loop. No token_verifier is set here --
         see Task 6: phase 1's plain bearer tokens are resolved by an ASGI
         wrapper, not the SDK's OAuth-only auth subsystem.
+
+        CapabilityMiddleware is attached here so every tool registered below
+        is actually enforced -- without it, registration alone makes every
+        tool callable by anyone regardless of capability.
         """
+        from mcp_gate.middleware import CapabilityMiddleware  # local import: middleware.py imports Gate
+
         server = MCPServer(
             self.name,
             instructions=self.instructions,
+            middleware=[CapabilityMiddleware(self)],
         )
         for spec in self._specs:
             handler = spec.fn
