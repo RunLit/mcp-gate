@@ -1,5 +1,9 @@
 # mcp-gate
 
+mcp-gate lets you mount several MCP toolkits behind one server and filter
+which tools each caller can see and call — without toolkits knowing about
+your auth or tier model.
+
 Capability-gated, multi-toolkit MCP tool serving on top of the official
 [`mcp`](https://pypi.org/project/mcp/) SDK.
 
@@ -21,11 +25,10 @@ directly.
 ## Install
 
 ```bash
-pip install git+https://github.com/<you>/mcp-gate.git
+pip install git+https://github.com/RunLit/mcp-gate.git
 ```
 
-(Replace with your actual repo URL. This package is not yet published to
-PyPI.)
+(This package is not yet published to PyPI.)
 
 ## Core concepts
 
