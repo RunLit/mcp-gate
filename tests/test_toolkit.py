@@ -75,3 +75,19 @@ def test_tool_without_docstring_is_rejected():
         @kit.tool(requires="read_printer")
         def undocumented() -> str:
             return "x"
+
+
+def test_prefixed_renames_tools_without_mutating_the_original():
+    kit = Toolkit("printer")
+
+    @kit.tool(requires="read_printer")
+    def get_status() -> str:
+        """Get printer status."""
+        return "idle"
+
+    prefixed = kit.prefixed("printer_")
+
+    assert [t.name for t in prefixed.tools] == ["printer_get_status"]
+    assert [t.name for t in kit.tools] == ["get_status"]
+    assert prefixed.tools[0].requires == "read_printer"
+    assert prefixed.tools[0].fn is kit.tools[0].fn

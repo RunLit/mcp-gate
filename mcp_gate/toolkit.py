@@ -65,3 +65,20 @@ class Toolkit:
             return fn
 
         return decorator
+
+    def prefixed(self, prefix: str) -> "Toolkit":
+        """Return a copy of this toolkit with every tool name prefixed.
+
+        Returns a new Toolkit rather than mutating, so the same toolkit object
+        can be mounted more than once under different names.
+        """
+        clone = Toolkit(self.name)
+        for spec in self._tools.values():
+            new_name = f"{prefix}{spec.name}"
+            clone._tools[new_name] = ToolSpec(
+                name=new_name,
+                fn=spec.fn,
+                requires=spec.requires,
+                description=spec.description,
+            )
+        return clone
