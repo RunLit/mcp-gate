@@ -1,8 +1,8 @@
 [project]
 name = "mcp-gate"
-version = "0.1.0"
+version = "0.1.1"
 description = "Capability-gated, multi-toolkit serving on top of the MCP SDK"
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 dependencies = ["mcp>=2.0.0", "asgiref>=3.8", "starlette>=0.37"]
 
 [project.optional-dependencies]
